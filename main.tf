@@ -37,15 +37,15 @@ resource "aws_internet_gateway" "this" {
 # The role/elb tag tells the AWS cloud controller where to place internet-facing load balancers
 # (Service type LoadBalancer).
 resource "aws_subnet" "public" {
-  count = length(var.availability_zones)
+  count = length(var.availability_zone_ids)
 
   vpc_id                  = aws_vpc.this.id
   cidr_block              = var.public_subnet_cidrs[count.index]
-  availability_zone       = var.availability_zones[count.index]
+  availability_zone_id    = var.availability_zone_ids[count.index]
   map_public_ip_on_launch = true
 
   tags = {
-    Name                                        = "${var.cluster_name}-public-${var.availability_zones[count.index]}"
+    Name                                        = "${var.cluster_name}-public-${var.availability_zone_ids[count.index]}"
     "kubernetes.io/role/elb"                    = "1"
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
   }
@@ -53,14 +53,14 @@ resource "aws_subnet" "public" {
 
 # Nodes and RDS live here: no public address, reachable only from inside the VPC.
 resource "aws_subnet" "private" {
-  count = length(var.availability_zones)
+  count = length(var.availability_zone_ids)
 
-  vpc_id            = aws_vpc.this.id
-  cidr_block        = var.private_subnet_cidrs[count.index]
-  availability_zone = var.availability_zones[count.index]
+  vpc_id               = aws_vpc.this.id
+  cidr_block           = var.private_subnet_cidrs[count.index]
+  availability_zone_id = var.availability_zone_ids[count.index]
 
   tags = {
-    Name                                        = "${var.cluster_name}-private-${var.availability_zones[count.index]}"
+    Name                                        = "${var.cluster_name}-private-${var.availability_zone_ids[count.index]}"
     "kubernetes.io/role/internal-elb"           = "1"
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
   }

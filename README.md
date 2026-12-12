@@ -1,0 +1,119 @@
+# workshop-infra-k8s
+
+Infraestrutura de rede e Kubernetes (EKS) do **Workshop Management System**, o sistema de gestão de oficina mecânica
+do Tech Challenge FIAP (pós-graduação em Software Architecture, turma 17SOAT), na AWS Academy Learner Lab.
+
+Este é um dos 4 repositórios do projeto (ADR-010):
+
+| Repositório | Responsabilidade |
+|---|---|
+| [`workshop-management-system`](https://github.com/workshop-ms-soat17/workshop-management-system) | Aplicação (Java/Spring), manifestos Kubernetes e documentação de arquitetura |
+| **`workshop-infra-k8s`** (este) | VPC, subnets, NAT Gateway, cluster EKS, node group e `metrics-server` |
+| [`workshop-infra-db`](https://github.com/workshop-ms-soat17/workshop-infra-db) | Banco RDS MySQL e o contrato de conexão publicado no cluster |
+| [`workshop-auth-lambda`](https://github.com/workshop-ms-soat17/workshop-auth-lambda) | Autenticação de cliente por CPF (Lambda) |
+
+## Tecnologias
+
+- Terraform `1.16.6`, provider `hashicorp/aws` `~> 6.69.0` (versão exata e checksums em `.terraform.lock.hcl`);
+- AWS: VPC, EKS `1.35`, node group gerenciado (`t3.medium`), NAT Gateway e add-on `metrics-server`;
+- state remoto em S3 com `use_lockfile` ([bootstrap/README.md](bootstrap/README.md));
+- GitHub Actions ([.github/workflows/terraform.yml](.github/workflows/terraform.yml)).
+
+## O que é criado
+
+```
+                       Internet
+                           │
+                  ┌────────┴────────┐  VPC 10.0.0.0/16
+                  │ Internet Gateway│
+   ┌──────────────┴─────────────────┴───────────────┐
+   │  subnet pública use1-az1   subnet pública use1-az2  ← load balancers, NAT Gateway
+   │          │ NAT Gateway (saída)                 │
+   │  subnet privada use1-az1   subnet privada use1-az2 ← nodes do EKS (2 × t3.medium), RDS
+   └────────────────────────────────────────────────┘
+          Control plane do EKS (gerenciado pela AWS)
+```
+
+- As zonas são escolhidas pelo **ID** (`use1-az1`, `use1-az2`), não pelo nome: a AWS embaralha os nomes por conta, e o
+  ID é igual para todo mundo. `use1-az3` não aceita EKS nem VPC Link (RFC-003 no repositório da aplicação).
+- O Learner Lab não permite criar roles de IAM: o cluster e os nodes usam a `LabRole` já existente.
+- Outputs publicados no state e lidos pelo `workshop-infra-db`: `region`, `cluster_name`, `cluster_endpoint`,
+  `cluster_ca_certificate`, `cluster_security_group_id`, `vpc_id` e `private_subnet_ids`. Renomear um deles quebra o
+  `workshop-infra-db`.
+
+## Ordem de provisionamento
+
+```
+workshop-infra-k8s  →  workshop-infra-db  →  aplicação (cd-aws.yml) e Lambda
+```
+
+A destruição é na ordem inversa. O `destroy` deste repositório é **recusado** enquanto o `workshop-infra-db` tiver
+recursos ou existir um load balancer na VPC.
+
+## Pipeline
+
+| Evento | O que roda |
+|---|---|
+| Pull Request para `dev` ou `main` | `Terraform static checks` (`fmt`, `validate`, sem credenciais; check obrigatório) e `Terraform plan` |
+| Push na `main` (merge de PR) | `apply` automático |
+| **Run workflow** (`workflow_dispatch`) a partir de `dev` ou `main` | `apply` ou `destroy` |
+
+- Com o lab desligado, o `plan` é **pulado** com um aviso no resumo da execução. O PR pode ser mergeado se o check
+  obrigatório passar.
+- Com o lab ligado, o resumo mostra a linha `Plan: X to add, ...`, e o plano completo fica no artefato
+  `terraform-plan` por 7 dias, com o número da conta trocado por `<conta>`.
+- `apply` e `destroy` usam o environment `hml`, que só aceita as branches `dev` e `main`, e nunca rodam ao mesmo tempo.
+
+## Início de cada sessão do lab
+
+1. **Start Lab** e espere o indicador ficar verde.
+2. Em **AWS Details**, copie as três credenciais. **Nunca** cole credenciais em chat, issue ou commit.
+3. Na Organization: **Settings → Secrets and variables → Actions → Secrets**, atualize `AWS_ACCESS_KEY_ID`,
+   `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Uma atualização vale para os 4 repositórios.
+4. Na primeira sessão de uma conta de lab nova, crie o bucket do state ([bootstrap/README.md](bootstrap/README.md)) e
+   registre o nome na variable `TF_STATE_BUCKET` da Organization. Confira também a variable `AWS_REGION` (`us-east-1`).
+
+Não crie secrets `AWS_*` no nível do repositório ou de um environment: eles **escondem** os da Organization, e uma
+credencial vencida passa a ser usada sem aviso.
+
+## Deploy
+
+1. **Actions → Terraform → Run workflow**, branch `dev` (validação) ou `main`, `action` = `apply`.
+2. Espere cerca de 15 minutos. O resumo da execução mostra o nome do cluster.
+3. Em seguida, aplique o `workshop-infra-db`.
+
+O merge de um PR na `main` faz o mesmo automaticamente. Promova para a `main` só com o lab ligado; fora da sessão, o
+`apply` falha por credencial vencida, não por erro de código.
+
+Para usar `kubectl` no PC depois do deploy: `aws eks update-kubeconfig --region us-east-1 --name workshop`.
+
+## Destroy (fim da sessão)
+
+1. Destrua primeiro o `workshop-infra-db`. Ele remove o namespace `workshop`, a aplicação e o load balancer dela.
+2. **Actions → Terraform → Run workflow**, `action` = `destroy`, `confirm` = `hml`.
+3. Confira no console que EKS, NAT Gateway, Elastic IP e load balancers estão vazios.
+
+Custo aproximado com cluster e banco ligados: **US$ 0,27/h** (RFC-003). Não deixe o ambiente ligado sem uso.
+
+## Recuperação
+
+**State travado** (uma execução cancelada ou com falha deixou o lock): a mensagem de erro do Terraform mostra o `ID`
+do lock. No PC, com as credenciais da sessão em `~/.aws/credentials`:
+
+```powershell
+terraform init -backend-config="bucket=<valor de TF_STATE_BUCKET>"
+terraform force-unlock <ID>
+```
+
+Só faça isso quando tiver certeza de que nenhuma execução está rodando (aba **Actions**).
+
+**Destroy interrompido:** rode o `destroy` de novo. Se ainda sobrar algo, apague no console nesta ordem: load
+balancer → NAT Gateway → Elastic IP → Internet Gateway → VPC.
+
+## Documentação
+
+A documentação transversal fica no repositório da aplicação (ADR-010, opção D2):
+
+- [ADR-010: repositórios e CI/CD da fase 3](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/adr/ADR-010-repositorios-e-ci-cd-da-fase-3.md)
+- [RFC-003: nuvem e limitações do Learner Lab](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/rfc/RFC-003-nuvem-e-limitacoes-do-learner-lab.md)
+- [Feature `terraform-pipeline-delivery`](https://github.com/workshop-ms-soat17/workshop-management-system/tree/dev/docs/features/platform/terraform-pipeline-delivery)
