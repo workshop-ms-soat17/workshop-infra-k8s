@@ -1,0 +1,15 @@
+# Provider binaries downloaded by terraform init: large and rebuilt from the lock file.
+**/.terraform/
+# State holds every attribute of the managed resources, secrets included; it lives only in the S3 bucket.
+*.tfstate
+*.tfstate.*
+# Saved plans ("terraform plan -out") embed the same sensitive values as the state.
+*.tfplan
+# Per-developer variable values; only a documented *.tfvars.example may be versioned.
+*.tfvars
+!*.tfvars.example
+# Crash logs may contain request details.
+crash.log
+crash.*.log
+
+# .terraform.lock.hcl is intentionally NOT ignored: it pins provider versions and checksums for everyone.
