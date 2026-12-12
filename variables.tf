@@ -4,11 +4,18 @@ variable "region" {
   default     = "us-east-1"
 }
 
-variable "availability_zones" {
-  description = "Two AZs: EKS and the RDS subnet group both require subnets in at least two zones."
+variable "availability_zone_ids" {
+  description = "Two AZ IDs: EKS and the RDS subnet group both require subnets in at least two zones."
   type        = list(string)
-  # Fixed instead of discovered: us-east-1e does not host EKS control planes.
-  default = ["us-east-1a", "us-east-1b"]
+  # Zone IDs, not names: AWS shuffles the name-to-zone mapping per account, so "us-east-1a" can be a different
+  # physical zone for each group member, while "use1-az1" is the same zone everywhere. use1-az3 is avoided because
+  # it hosts neither EKS control planes nor VPC Links (RFC-003 in the application repository).
+  default = ["use1-az1", "use1-az2"]
+
+  validation {
+    condition     = length(var.availability_zone_ids) == 2 && !contains(var.availability_zone_ids, "use1-az3")
+    error_message = "Use exactly two zone IDs, never use1-az3 (no EKS control plane or VPC Link there)."
+  }
 }
 
 variable "cluster_name" {
