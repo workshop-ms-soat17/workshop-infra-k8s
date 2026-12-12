@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region allowed by the Learner Lab (confirmed in CP8)."
   type        = string
-  default     = "us-east-1"
+  default= "us-east-1"
 }
 
 variable "availability_zone_ids" {
