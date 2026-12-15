@@ -69,9 +69,12 @@ recursos ou existir um load balancer na VPC.
 1. **Start Lab** e espere o indicador ficar verde.
 2. Em **AWS Details**, copie as três credenciais. **Nunca** cole credenciais em chat, issue ou commit.
 3. Na Organization: **Settings → Secrets and variables → Actions → Secrets**, atualize `AWS_ACCESS_KEY_ID`,
-   `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Uma atualização vale para os 4 repositórios.
+   `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Uma atualização vale para os 4 repositórios. Ao criar um secret,
+   escolha *Repository access* = **Public repositories**: no plano Free da Organization, secrets e variables não
+   chegam a repositórios privados, e os 4 repositórios são públicos.
 4. Na primeira sessão de uma conta de lab nova, crie o bucket do state ([bootstrap/README.md](bootstrap/README.md)) e
-   registre o nome na variable `TF_STATE_BUCKET` da Organization. Confira também a variable `AWS_REGION` (`us-east-1`).
+   registre o nome na variable `TF_STATE_BUCKET` da Organization (também com **Public repositories**). Confira a
+   variable `AWS_REGION` (`us-east-1`).
 
 Não crie secrets `AWS_*` no nível do repositório ou de um environment: eles **escondem** os da Organization, e uma
 credencial vencida passa a ser usada sem aviso.
