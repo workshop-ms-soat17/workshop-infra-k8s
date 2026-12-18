@@ -65,3 +65,25 @@ variable "node_disk_size" {
   type        = number
   default     = 20
 }
+
+variable "http_api_throttling_burst_limit" {
+  description = "Requests the HTTP API accepts in a burst, summed over all callers and routes."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.http_api_throttling_burst_limit >= 1
+    error_message = "The burst limit must be at least 1."
+  }
+}
+
+variable "http_api_throttling_rate_limit" {
+  description = "Steady requests per second the HTTP API accepts, summed over all callers and routes."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.http_api_throttling_rate_limit >= 1
+    error_message = "The rate limit must be at least 1 request per second."
+  }
+}

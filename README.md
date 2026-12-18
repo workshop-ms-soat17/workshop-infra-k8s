@@ -8,14 +8,15 @@ Este é um dos 4 repositórios do projeto (ADR-010):
 | Repositório | Responsabilidade |
 |---|---|
 | [`workshop-management-system`](https://github.com/workshop-ms-soat17/workshop-management-system) | Aplicação (Java/Spring), manifestos Kubernetes e documentação de arquitetura |
-| **`workshop-infra-k8s`** (este) | VPC, subnets, NAT Gateway, cluster EKS, node group e `metrics-server` |
+| **`workshop-infra-k8s`** (este) | VPC, subnets, NAT Gateway, cluster EKS, node group, `metrics-server` e o HTTP API (API Gateway) |
 | [`workshop-infra-db`](https://github.com/workshop-ms-soat17/workshop-infra-db) | Banco RDS MySQL e o contrato de conexão publicado no cluster |
 | [`workshop-auth-lambda`](https://github.com/workshop-ms-soat17/workshop-auth-lambda) | Autenticação de cliente por CPF (Lambda) |
 
 ## Tecnologias
 
 - Terraform `1.16.6`, provider `hashicorp/aws` `~> 6.69.0` (versão exata e checksums em `.terraform.lock.hcl`);
-- AWS: VPC, EKS `1.35`, node group gerenciado (`t3.medium`), NAT Gateway e add-on `metrics-server`;
+- AWS: VPC, EKS `1.35`, node group gerenciado (`t3.medium`), NAT Gateway, add-on `metrics-server` e API Gateway
+  HTTP API (stage `$default` com throttling);
 - state remoto em S3 com `use_lockfile` ([bootstrap/README.md](bootstrap/README.md));
 - GitHub Actions ([.github/workflows/terraform.yml](.github/workflows/terraform.yml)).
 
@@ -37,9 +38,15 @@ Este é um dos 4 repositórios do projeto (ADR-010):
 - As zonas são escolhidas pelo **ID** (`use1-az1`, `use1-az2`), não pelo nome: a AWS embaralha os nomes por conta, e o
   ID é igual para todo mundo. `use1-az3` não aceita EKS nem VPC Link (RFC-003 no repositório da aplicação).
 - O Learner Lab não permite criar roles de IAM: o cluster e os nodes usam a `LabRole` já existente.
+- **HTTP API `workshop-hml`** ([http_api.tf](http_api.tf)): porta de entrada pública do ambiente (ADR-009). Este
+  repositório cria só a API e o stage `$default`, com `auto_deploy` e limite de requisições (`burst = 10`, `rate = 5`
+  req/s, somados para todos os clientes; sem limite por IP, porque o HTTP API não aceita WAF). As rotas vêm de fora: o
+  `workshop-auth-lambda` pendura `POST /auth/customer`, e o passo 5 da fase 3 acrescenta VPC Link, NLB interno e
+  `/api`.
 - Outputs publicados no state e lidos pelo `workshop-infra-db`: `region`, `cluster_name`, `cluster_endpoint`,
-  `cluster_ca_certificate`, `cluster_security_group_id`, `vpc_id` e `private_subnet_ids`. Renomear um deles quebra o
-  `workshop-infra-db`.
+  `cluster_ca_certificate`, `cluster_security_group_id`, `vpc_id` e `private_subnet_ids`. Lidos pelo
+  `workshop-auth-lambda`: `private_subnet_ids`, `vpc_id`, `http_api_id`, `http_api_execution_arn` e
+  `http_api_endpoint`. Renomear um deles quebra quem o lê.
 
 ## Ordem de provisionamento
 
@@ -92,7 +99,9 @@ Para usar `kubectl` no PC depois do deploy: `aws eks update-kubeconfig --region 
 
 ## Destroy (fim da sessão)
 
-1. Destrua primeiro o `workshop-infra-db`. Ele remove o namespace `workshop`, a aplicação e o load balancer dela.
+1. Destrua primeiro o `workshop-auth-lambda` e depois o `workshop-infra-db` (o `destroy` do banco recusa enquanto a
+   Lambda existir). O banco remove o namespace `workshop`, a aplicação e o load balancer dela. A rota da Lambda
+   precisa sair antes do HTTP API: apagada junto com a API, ela deixaria o state da Lambda apontando para o nada.
 2. **Actions → Terraform → Run workflow**, `action` = `destroy`, `confirm` = `hml`.
 3. Confira no console que EKS, NAT Gateway, Elastic IP e load balancers estão vazios.
 
