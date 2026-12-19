@@ -67,7 +67,7 @@ variable "node_disk_size" {
 }
 
 variable "http_api_throttling_burst_limit" {
-  description = "Requests the HTTP API accepts in a burst, summed over all callers and routes."
+  description = "Default burst of each route without its own limit, summed over all callers."
   type        = number
   default     = 10
 
@@ -78,7 +78,7 @@ variable "http_api_throttling_burst_limit" {
 }
 
 variable "http_api_throttling_rate_limit" {
-  description = "Steady requests per second the HTTP API accepts, summed over all callers and routes."
+  description = "Default requests per second of each route without its own limit, summed over all callers."
   type        = number
   default     = 5
 
@@ -86,4 +86,27 @@ variable "http_api_throttling_rate_limit" {
     condition     = var.http_api_throttling_rate_limit >= 1
     error_message = "The rate limit must be at least 1 request per second."
   }
+}
+
+variable "app_node_port" {
+  description = "Port the application Service opens on the nodes; must match k8s/overlays/aws in the application."
+  type        = number
+  default     = 30080
+
+  validation {
+    condition     = var.app_node_port >= 30000 && var.app_node_port <= 32767
+    error_message = "Kubernetes only accepts NodePorts from 30000 to 32767."
+  }
+}
+
+variable "staff_login_throttling" {
+  description = "Limit of POST /api/auth/login, summed over all callers; slows down password guessing."
+  type        = object({ burst_limit = number, rate_limit = number })
+  default     = { burst_limit = 10, rate_limit = 5 }
+}
+
+variable "app_throttling" {
+  description = "Limit of the other /api routes, summed over all callers."
+  type        = object({ burst_limit = number, rate_limit = number })
+  default     = { burst_limit = 100, rate_limit = 50 }
 }
