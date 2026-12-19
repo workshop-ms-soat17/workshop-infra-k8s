@@ -52,3 +52,8 @@ output "http_api_endpoint" {
   description = "Public base URL of the environment (stage $default, no path prefix)."
   value       = aws_apigatewayv2_api.this.api_endpoint
 }
+
+output "app_load_balancer_arn" {
+  description = "Internal load balancer of this stack; the destroy guard ignores it when looking for leftovers."
+  value       = aws_lb.app.arn
+}
