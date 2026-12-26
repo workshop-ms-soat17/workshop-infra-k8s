@@ -309,9 +309,9 @@ jobs:
       - name: Initialize
         run: terraform init -lockfile=readonly -no-color -backend-config="bucket=${TF_STATE_BUCKET}"
 
-      # Guard D8: an RDS instance or a Kubernetes-created load balancer left in the VPC blocks deleting the VPC and
-      # leaves resources charging credit. The database state is streamed into jq and never printed (it holds the
-      # RDS password).
+      # Guard D8: an RDS instance or a load balancer left in the VPC by someone else blocks deleting the VPC and leaves
+      # resources charging credit. The internal load balancer of this stack is ignored: this destroy removes it. The
+      # database state is streamed into jq and never printed (it holds the RDS password).
       - name: Check that nothing depends on the cluster
         run: |
           db_key="infra-db/terraform.tfstate"
@@ -326,13 +326,16 @@ jobs:
           # Empty when this stack was already destroyed: then there is no VPC to check.
           vpc_id=$(terraform output -raw vpc_id 2> /dev/null || true)
           if [[ "$vpc_id" =~ ^vpc-[0-9a-f]+$ ]]; then
+            # Absent when a previous destroy already removed it; then no load balancer is ignored.
+            own_lb=$(terraform output -raw app_load_balancer_arn 2> /dev/null || true)
+            [[ "$own_lb" =~ ^arn:aws:elasticloadbalancing:[a-z0-9:/-]+$ ]] || own_lb="none"
             classic=$(aws elb describe-load-balancers \
               --query "length(LoadBalancerDescriptions[?VPCId=='${vpc_id}'])" --output text)
             current=$(aws elbv2 describe-load-balancers \
-              --query "length(LoadBalancers[?VpcId=='${vpc_id}'])" --output text)
+              --query "length(LoadBalancers[?VpcId=='${vpc_id}' && LoadBalancerArn!='${own_lb}'])" --output text)
             if [[ "$classic" != "0" || "$current" != "0" ]]; then
-              echo "::error::A load balancer still exists in the VPC: wait for the database destroy to finish removing"
-              echo "::error::the application Service, or delete it, then run this destroy again"
+              echo "::error::A load balancer that is not from this stack still exists in the VPC: delete it, then run"
+              echo "::error::this destroy again"
               exit 1
             fi
           fi

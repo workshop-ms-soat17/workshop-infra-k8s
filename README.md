@@ -8,14 +8,15 @@ Este é um dos 4 repositórios do projeto (ADR-010):
 | Repositório | Responsabilidade |
 |---|---|
 | [`workshop-management-system`](https://github.com/workshop-ms-soat17/workshop-management-system) | Aplicação (Java/Spring), manifestos Kubernetes e documentação de arquitetura |
-| **`workshop-infra-k8s`** (este) | VPC, subnets, NAT Gateway, cluster EKS, node group e `metrics-server` |
+| **`workshop-infra-k8s`** (este) | VPC, subnets, NAT Gateway, cluster EKS, node group, `metrics-server`, HTTP API (API Gateway) e o caminho dele até a aplicação (VPC Link e NLB interno) |
 | [`workshop-infra-db`](https://github.com/workshop-ms-soat17/workshop-infra-db) | Banco RDS MySQL e o contrato de conexão publicado no cluster |
 | [`workshop-auth-lambda`](https://github.com/workshop-ms-soat17/workshop-auth-lambda) | Autenticação de cliente por CPF (Lambda) |
 
 ## Tecnologias
 
 - Terraform `1.16.6`, provider `hashicorp/aws` `~> 6.69.0` (versão exata e checksums em `.terraform.lock.hcl`);
-- AWS: VPC, EKS `1.35`, node group gerenciado (`t3.medium`), NAT Gateway e add-on `metrics-server`;
+- AWS: VPC, EKS `1.35`, node group gerenciado (`t3.medium`), NAT Gateway, add-on `metrics-server`, API Gateway
+  HTTP API (stage `$default` com throttling e log de acesso), VPC Link e Network Load Balancer interno;
 - state remoto em S3 com `use_lockfile` ([bootstrap/README.md](bootstrap/README.md));
 - GitHub Actions ([.github/workflows/terraform.yml](.github/workflows/terraform.yml)).
 
@@ -27,9 +28,9 @@ Este é um dos 4 repositórios do projeto (ADR-010):
                   ┌────────┴────────┐  VPC 10.0.0.0/16
                   │ Internet Gateway│
    ┌──────────────┴─────────────────┴───────────────┐
-   │  subnet pública use1-az1   subnet pública use1-az2  ← load balancers, NAT Gateway
+   │  subnet pública use1-az1   subnet pública use1-az2  ← NAT Gateway
    │          │ NAT Gateway (saída)                 │
-   │  subnet privada use1-az1   subnet privada use1-az2 ← nodes do EKS (2 × t3.medium), RDS
+   │  subnet privada use1-az1   subnet privada use1-az2 ← nodes do EKS (2 × t3.medium), NLB interno, VPC Link, RDS
    └────────────────────────────────────────────────┘
           Control plane do EKS (gerenciado pela AWS)
 ```
@@ -37,9 +38,31 @@ Este é um dos 4 repositórios do projeto (ADR-010):
 - As zonas são escolhidas pelo **ID** (`use1-az1`, `use1-az2`), não pelo nome: a AWS embaralha os nomes por conta, e o
   ID é igual para todo mundo. `use1-az3` não aceita EKS nem VPC Link (RFC-003 no repositório da aplicação).
 - O Learner Lab não permite criar roles de IAM: o cluster e os nodes usam a `LabRole` já existente.
+- **HTTP API `workshop-hml`** ([http_api.tf](http_api.tf)): porta de entrada pública do ambiente (ADR-009). Este
+  repositório cria a API, o stage `$default` e as rotas da aplicação. O `workshop-auth-lambda` acrescenta a dele.
+- **Caminho até a aplicação** ([app_routing.tf](app_routing.tf)): HTTP API → VPC Link → NLB interno (porta 80) → nodes
+  (porta `30080`) → pod pronto. Cada security group só aceita o anterior, e nada disso tem endereço público. A porta
+  `30080` é o contrato com o Service da aplicação (`k8s/overlays/aws`): mudar exige alterar os dois repositórios.
+- **Log de acesso:** CloudWatch, grupo `/aws/apigateway/workshop-hml`, retenção de 3 dias, sem IP, parâmetros da URL,
+  cabeçalhos ou corpo. O `requestId` é o mesmo do cabeçalho `apigw-requestid` da resposta, e chega à aplicação em
+  `X-Request-Id`. Chamadas a caminhos não publicados não foram registradas no teste de 2026-12-19.
 - Outputs publicados no state e lidos pelo `workshop-infra-db`: `region`, `cluster_name`, `cluster_endpoint`,
-  `cluster_ca_certificate`, `cluster_security_group_id`, `vpc_id` e `private_subnet_ids`. Renomear um deles quebra o
-  `workshop-infra-db`.
+  `cluster_ca_certificate`, `cluster_security_group_id`, `vpc_id` e `private_subnet_ids`. Lidos pelo
+  `workshop-auth-lambda`: `private_subnet_ids`, `vpc_id`, `http_api_id`, `http_api_execution_arn` e
+  `http_api_endpoint`. Renomear um deles quebra quem o lê.
+
+### Rotas publicadas
+
+| Rota | Destino | Rajada | Req/s |
+|---|---|---|---|
+| `POST /auth/customer` (do `workshop-auth-lambda`) | Lambda | 10 | 5 |
+| `POST /api/auth/login` | Aplicação | 10 | 5 |
+| `ANY /api/{proxy+}` | Aplicação | 100 | 50 |
+| `GET /health` | Aplicação, em `/actuator/health/readiness` | 10 | 5 |
+
+Qualquer outro caminho responde `404` no Gateway. Os limites somam todos os clientes; não há limite por IP, porque o
+HTTP API não aceita WAF. Rota sem limite próprio usa o padrão do stage (10 e 5). Até a aplicação ser implantada, as
+rotas dela respondem `5xx`.
 
 ## Ordem de provisionamento
 
@@ -48,7 +71,7 @@ workshop-infra-k8s  →  workshop-infra-db  →  aplicação (cd-aws.yml) e Lamb
 ```
 
 A destruição é na ordem inversa. O `destroy` deste repositório é **recusado** enquanto o `workshop-infra-db` tiver
-recursos ou existir um load balancer na VPC.
+recursos ou existir na VPC um load balancer que não seja o desta stack.
 
 ## Pipeline
 
@@ -69,9 +92,12 @@ recursos ou existir um load balancer na VPC.
 1. **Start Lab** e espere o indicador ficar verde.
 2. Em **AWS Details**, copie as três credenciais. **Nunca** cole credenciais em chat, issue ou commit.
 3. Na Organization: **Settings → Secrets and variables → Actions → Secrets**, atualize `AWS_ACCESS_KEY_ID`,
-   `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Uma atualização vale para os 4 repositórios.
+   `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN`. Uma atualização vale para os 4 repositórios. Ao criar um secret,
+   escolha *Repository access* = **Public repositories**: no plano Free da Organization, secrets e variables não
+   chegam a repositórios privados, e os 4 repositórios são públicos.
 4. Na primeira sessão de uma conta de lab nova, crie o bucket do state ([bootstrap/README.md](bootstrap/README.md)) e
-   registre o nome na variable `TF_STATE_BUCKET` da Organization. Confira também a variable `AWS_REGION` (`us-east-1`).
+   registre o nome na variable `TF_STATE_BUCKET` da Organization (também com **Public repositories**). Confira a
+   variable `AWS_REGION` (`us-east-1`).
 
 Não crie secrets `AWS_*` no nível do repositório ou de um environment: eles **escondem** os da Organization, e uma
 credencial vencida passa a ser usada sem aviso.
@@ -89,7 +115,10 @@ Para usar `kubectl` no PC depois do deploy: `aws eks update-kubeconfig --region 
 
 ## Destroy (fim da sessão)
 
-1. Destrua primeiro o `workshop-infra-db`. Ele remove o namespace `workshop`, a aplicação e o load balancer dela.
+1. Destrua primeiro o `workshop-auth-lambda` e depois o `workshop-infra-db` (o `destroy` do banco recusa enquanto a
+   Lambda existir). O banco remove o namespace `workshop` e a aplicação; o NLB interno sai com este repositório. A rota
+   da Lambda precisa sair antes do HTTP API: apagada junto com a API, ela deixaria o state da Lambda apontando para o
+   nada.
 2. **Actions → Terraform → Run workflow**, `action` = `destroy`, `confirm` = `hml`.
 3. Confira no console que EKS, NAT Gateway, Elastic IP e load balancers estão vazios.
 

@@ -46,8 +46,8 @@ aws s3api get-public-access-block --bucket "$bucket"    # quatro valores true
 ```
 
 Registre o nome impresso na Organization: **Settings → Secrets and variables → Actions → Variables → New organization
-variable**, nome `TF_STATE_BUCKET`, visível para todos os repositórios. As pipelines dos dois repositórios leem
-essa variable.
+variable**, nome `TF_STATE_BUCKET`, *Repository access* = **Public repositories** (no plano Free da Organization,
+variables não chegam a repositórios privados). As pipelines dos dois repositórios leem essa variable.
 
 Para rodar o Terraform no PC (só em recuperação, como no `force-unlock`), use o mesmo nome:
 `terraform init -backend-config="bucket=<nome>"`.

@@ -37,3 +37,23 @@ output "update_kubeconfig_command" {
   description = "Command that merges the cluster credentials into ~/.kube/config."
   value       = "aws eks update-kubeconfig --region ${var.region} --name ${aws_eks_cluster.this.name}"
 }
+
+output "http_api_id" {
+  description = "ID of the HTTP API; workshop-auth-lambda attaches its route and integration to it."
+  value       = aws_apigatewayv2_api.this.id
+}
+
+output "http_api_execution_arn" {
+  description = "Execution ARN of the HTTP API; restricts which API may invoke the authentication Lambda."
+  value       = aws_apigatewayv2_api.this.execution_arn
+}
+
+output "http_api_endpoint" {
+  description = "Public base URL of the environment (stage $default, no path prefix)."
+  value       = aws_apigatewayv2_api.this.api_endpoint
+}
+
+output "app_load_balancer_arn" {
+  description = "Internal load balancer of this stack; the destroy guard ignores it when looking for leftovers."
+  value       = aws_lb.app.arn
+}
