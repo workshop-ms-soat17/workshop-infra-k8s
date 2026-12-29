@@ -22,18 +22,39 @@ Este é um dos 4 repositórios do projeto (ADR-010):
 
 ## O que é criado
 
+```mermaid
+flowchart TB
+    internet(["Internet"])
+    subgraph repo["Criado por este repositório"]
+        api["HTTP API workshop-hml<br/>rotas, limites e log de acesso"]
+        eks["Control plane do EKS 1.35"]
+        subgraph vpc["VPC 10.0.0.0/16 (use1-az1 e use1-az2)"]
+            igw["Internet Gateway"]
+            subgraph pub["Subnets públicas"]
+                nat["NAT Gateway"]
+            end
+            subgraph priv["Subnets privadas"]
+                link["VPC Link"]
+                nlb["NLB interno, porta 80"]
+                nodes["Node group: 2 × t3.medium<br/>+ metrics-server"]
+            end
+        end
+    end
+    lambda["Lambda de CPF<br/>(workshop-auth-lambda)"]
+    app["Pods da aplicação<br/>(workshop-management-system)"]
+    rds[("RDS MySQL<br/>(workshop-infra-db)")]
+
+    internet -->|"HTTPS"| api
+    api -->|"/api/** e /health"| link --> nlb -->|"porta 30080"| nodes
+    api -->|"POST /auth/customer"| lambda
+    nodes --- app
+    app --> rds
+    lambda --> rds
+    eks -.->|"gerencia"| nodes
+    nodes -.->|"saída"| nat -.-> igw
 ```
-                       Internet
-                           │
-                  ┌────────┴────────┐  VPC 10.0.0.0/16
-                  │ Internet Gateway│
-   ┌──────────────┴─────────────────┴───────────────┐
-   │  subnet pública use1-az1   subnet pública use1-az2  ← NAT Gateway
-   │          │ NAT Gateway (saída)                 │
-   │  subnet privada use1-az1   subnet privada use1-az2 ← nodes do EKS (2 × t3.medium), NLB interno, VPC Link, RDS
-   └────────────────────────────────────────────────┘
-          Control plane do EKS (gerenciado pela AWS)
-```
+
+A Lambda e o RDS também ficam nas subnets privadas desta VPC, mas são criados pelos outros repositórios.
 
 - As zonas são escolhidas pelo **ID** (`use1-az1`, `use1-az2`), não pelo nome: a AWS embaralha os nomes por conta, e o
   ID é igual para todo mundo. `use1-az3` não aceita EKS nem VPC Link (RFC-003 no repositório da aplicação).
@@ -64,10 +85,21 @@ Qualquer outro caminho responde `404` no Gateway. Os limites somam todos os clie
 HTTP API não aceita WAF. Rota sem limite próprio usa o padrão do stage (10 e 5). Até a aplicação ser implantada, as
 rotas dela respondem `5xx`.
 
+## APIs e endereço do ambiente
+
+Este repositório cria a porta de entrada das APIs; os contratos são da aplicação e da Lambda.
+
+- **Postman:** [collection completa](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/api/postman/workshop-management-system.postman_collection.json) e
+  [roteiro de teste](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/api/manual-testing.md).
+- **Swagger UI:** `/swagger-ui.html`, com a aplicação rodando localmente
+  ([como subir](https://github.com/workshop-ms-soat17/workshop-management-system#início-rápido)). O API Gateway não publica o Swagger.
+- **Endereço do deploy:** muda a cada criação do ambiente, porque o laboratório é destruído ao fim de cada sessão. O
+  valor atual é o output `http_api_endpoint` do `workshop-infra-k8s`.
+
 ## Ordem de provisionamento
 
 ```
-workshop-infra-k8s  →  workshop-infra-db  →  aplicação (cd-aws.yml) e Lambda
+workshop-infra-k8s  →  workshop-infra-db  →  aplicação (cd-aws.yml)  →  workshop-auth-lambda
 ```
 
 A destruição é na ordem inversa. O `destroy` deste repositório é **recusado** enquanto o `workshop-infra-db` tiver
@@ -105,7 +137,7 @@ credencial vencida passa a ser usada sem aviso.
 ## Deploy
 
 1. **Actions → Terraform → Run workflow**, branch `dev` (validação) ou `main`, `action` = `apply`.
-2. Espere cerca de 15 minutos. O resumo da execução mostra o nome do cluster.
+2. Espere cerca de 17 minutos (medido em 26/12/2026). O resumo da execução mostra o nome do cluster.
 3. Em seguida, aplique o `workshop-infra-db`.
 
 O merge de um PR na `main` faz o mesmo automaticamente. Promova para a `main` só com o lab ligado; fora da sessão, o
@@ -144,5 +176,7 @@ balancer → NAT Gateway → Elastic IP → Internet Gateway → VPC.
 A documentação transversal fica no repositório da aplicação (ADR-010, opção D2):
 
 - [ADR-010: repositórios e CI/CD da fase 3](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/adr/ADR-010-repositorios-e-ci-cd-da-fase-3.md)
+- [Arquitetura na nuvem e fluxos principais](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/architecture/cloud-architecture.md)
+- [ADR-009: API Gateway e padrão de comunicação](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/adr/ADR-009-api-gateway-e-padrao-de-comunicacao.md)
 - [RFC-003: nuvem e limitações do Learner Lab](https://github.com/workshop-ms-soat17/workshop-management-system/blob/dev/docs/rfc/RFC-003-nuvem-e-limitacoes-do-learner-lab.md)
 - [Feature `terraform-pipeline-delivery`](https://github.com/workshop-ms-soat17/workshop-management-system/tree/dev/docs/features/platform/terraform-pipeline-delivery)
